@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UULA Reply — صورة رد برقيم</title>
+<style>
+  :root { --c: #1f71de; }
+  body { margin: 0; font: 12px/1.6 system-ui, "Segoe UI", Tahoma, sans-serif; color: #1d1d1f; background: #f4f6f9; }
+  header { display: flex; align-items: center; gap: 6px; padding: 6px 10px; background: #fff; border-bottom: 1px solid #e3e6eb; }
+  header b { font-size: 14px; margin-inline-end: auto; }
+  button { font: inherit; width: 30px; height: 28px; border: 1px solid #d5d9e0; border-radius: 6px; background: #fff; cursor: pointer; font-size: 15px; }
+  button:hover { border-color: var(--c); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; padding: 10px; }
+  textarea { width: 100%; height: calc(100vh - 80px); box-sizing: border-box; font: 13px/1.7 ui-monospace, Menlo, monospace; direction: rtl; border: 1px solid #d5d9e0; border-radius: 6px; padding: 8px; resize: none; }
+  #view { overflow: auto; height: calc(100vh - 80px); }
+  #view canvas { display: block; max-width: 100%; height: auto; border: 1px solid #e3e6eb; border-radius: 6px; background: #fff; }
+  #msg { font-size: 12px; color: #666; min-width: 120px; }
+  #msg.err { color: #c62828; } #msg.ok { color: #2e7d32; }
+  @media (max-width: 700px) { main { grid-template-columns: 1fr; } textarea, #view { height: auto; min-height: 200px; } }
+</style>
+</head>
+<body>
+<header>
+  <b>UULA Reply</b>
+  <span id="msg"></span>
+  <button id="copy" title="📋 نسخ الصورة إلى الحافظة">📋</button>
+  <button id="save" title="⬇️ حفظ الصورة PNG">⬇️</button>
+</header>
+<main>
+  <textarea id="src" spellcheck="false" placeholder="نص الرد. المعادلة داخل السطر: $س + ١ = ٢$&#10;كتلة معادلات:&#10;```aeq&#10;كسر{١}{٢} + كسر{١}{٣} = كسر{٥}{٦}&#10;```"></textarea>
+  <div id="view"></div>
+</main>
+<script src="raqeem.js"></script>
+<script>
+'use strict';
+// Reply image: Arabic text lines with $…$ equations and ```aeq blocks, drawn on ONE canvas → PNG.
+// Input also from the address: #s=<base64url of UTF-8 text>, so another program can open the page ready to copy.
+const W = 640, PAD = 24, PX = 20, GAP = 10, SCALE = 2, TEXT_FONT = '"UULA Sans", system-ui, sans-serif';
+const R = Raqeem.renderer();
+const $ = id => document.getElementById(id);
+const say = (t, cls = '') => { $('msg').textContent = t; $('msg').className = cls; };
+let current = null; // {canvas, errors}
+
+function parse(text) {           // → [{kind:'line', parts}|{kind:'block', source}|{kind:'gap'}]
+  const out = [], lines = text.replace(/\r\n?/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const L = lines[i];
+    const fence = L.match(/^\s*(```|~~~)\s*aeq\s*$/);
+    if (fence) {
+      const body = [];
+      for (i++; i < lines.length && !lines[i].trim().startsWith(fence[1]); i++) body.push(lines[i]);
+      out.push({ kind: 'block', source: body.join('\n') });
+    } else if (!L.trim()) out.push({ kind: 'gap' });
+    else out.push({ kind: 'line', parts: Raqeem.splitInline(L) });
+  }
+  while (out.length && out[out.length - 1].kind === 'gap') out.pop();
+  while (out.length && out[0].kind === 'gap') out.shift();
+  return out;
+}
+
+const eqCache = new Map();
+function eq(source, pt) {
+  const k = pt + '\u0000' + source;
+  if (!eqCache.has(k)) {
+    if (eqCache.size > 200) eqCache.clear();
+    try { eqCache.set(k, R.render(source, { pt, scale: SCALE, align: 'right' })); }
+    catch (e) { eqCache.set(k, { error: e }); }
+  }
+  return eqCache.get(k);
+}
+
+function layout(items, ctx) {    // → rows of positioned pieces (CSS px), RTL, wrapped at W - 2*PAD
+  const max = W - 2 * PAD, rows = [], errors = [];
+  ctx.font = `${PX}px ${TEXT_FONT}`;
+  const space = ctx.measureText(' ').width;
+  for (const it of items) {
+    if (it.kind === 'gap') { rows.push({ gap: true }); continue; }
+    if (it.kind === 'block') {
+      const r = eq(it.source, PX * 0.75 * 1.1);
+      if (r.error) { errors.push(it.source); rows.push({ pieces: [{ t: '⚠ ' + it.source, x: 0, w: ctx.measureText('⚠ ' + it.source).width, err: true }], block: true }); continue; }
+      rows.push({ pieces: [{ img: r, x: Math.max(0, (max - r.width) / 2), w: r.width, h: r.height, base: r.baseline }], block: true });
+      continue;
+    }
+    const tokens = [];             // words and equations, in reading order
+    for (const p of it.parts) {
+      if (p.type === 'math') {
+        const r = eq(p.source, PX * 0.75);
+        if (r.error) { errors.push(p.source); tokens.push({ t: '$' + p.source + '$', err: true }); }
+        else tokens.push({ img: r, w: r.width, h: r.height, base: r.baseline });
+      } else for (const w of p.value.split(/(\s+)/)) if (w && !/^\s+$/.test(w)) tokens.push({ t: w }); else if (w) tokens.push({ sp: true });
+    }
+    let row = { pieces: [], w: 0 };
+    let pendingSpace = false;
+    for (const tk of tokens) {
+      if (tk.sp) { pendingSpace = true; continue; }
+      if (tk.t !== undefined) tk.w = ctx.measureText(tk.t).width;
+      const add = (row.pieces.length && pendingSpace ? space : 0) + tk.w;
+      if (row.pieces.length && row.w + add > max) { rows.push(row); row = { pieces: [], w: 0 }; pendingSpace = false; }
+      if (row.pieces.length && pendingSpace) row.w += space;
+      tk.x = row.w; row.pieces.push(tk); row.w += tk.w; pendingSpace = false;
+    }
+    if (row.pieces.length) rows.push(row);
+  }
+  // heights: text ascent/descent vs equation baseline
+  const m = ctx.measureText('أبجد'), tA = m.fontBoundingBoxAscent || PX * 0.95, tD = m.fontBoundingBoxDescent || PX * 0.45;
+  for (const r of rows) {
+    if (r.gap) { r.h = GAP; continue; }
+    let a = tA, d = tD;
+    for (const p of r.pieces) if (p.img) { a = Math.max(a, p.base); d = Math.max(d, p.h - p.base); }
+    r.a = a; r.h = a + d + 6;
+  }
+  return { rows, errors };
+}
+
+function draw(text) {
+  const items = parse(text);
+  const c = document.createElement('canvas'), ctx = c.getContext('2d');
+  const { rows, errors } = layout(items, ctx);
+  const H = Math.ceil(rows.reduce((s, r) => s + r.h, 0) + 2 * PAD);
+  c.width = W * SCALE; c.height = Math.max(1, H) * SCALE;
+  ctx.scale(SCALE, SCALE);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  ctx.font = `${PX}px ${TEXT_FONT}`; ctx.direction = 'rtl'; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'right';
+  let y = PAD;
+  for (const r of rows) {
+    if (!r.gap) {
+      const right = W - PAD, base = y + r.a;
+      for (const p of r.pieces) {
+        const xr = right - p.x;          // right edge of this piece
+        if (p.img) ctx.drawImage(p.img.canvas, xr - p.w, base - p.base, p.w, p.h);
+        else { ctx.fillStyle = p.err ? '#c62828' : '#1d1d1f'; ctx.fillText(p.t, xr, base); }
+      }
+    }
+    y += r.h;
+  }
+  return { canvas: c, errors };
+}
+
+let timer = 0;
+function refresh() {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    const t = $('src').value;
+    if (!t.trim()) { $('view').replaceChildren(); current = null; say(''); return; }
+    current = draw(t);
+    $('view').replaceChildren(current.canvas);
+    if (current.errors.length) say('⚠ معادلة لم تُرسم: ' + current.errors[0], 'err'); else say('');
+  }, 120);
+}
+const blob = () => new Promise((ok, no) => { refresh(); clearTimeout(timer); current = draw($('src').value); $('view').replaceChildren(current.canvas);
+  if (current.errors.length) { say('⚠ معادلة لم تُرسم: ' + current.errors[0], 'err'); return no(new Error('equation error')); }
+  current.canvas.toBlob(b => b ? ok(b) : no(new Error('no image')), 'image/png'); });
+
+$('copy').onclick = async () => {
+  if (!$('src').value.trim()) return say('اكتب الرد أولًا', 'err');
+  try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob() })]); say('✓ نُسخت الصورة', 'ok'); document.body.dataset.copied = Date.now(); }
+  catch (e) { if (!$('msg').classList.contains('err')) say('✗ لم يُسمح بالنسخ: ' + e.message, 'err'); }
+};
+$('save').onclick = async () => {
+  try { const b = await blob(), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'uula-reply.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+  catch (e) {}
+};
+$('src').addEventListener('input', refresh);
+
+function fromHash() {
+  const m = location.hash.match(/[#&]s=([A-Za-z0-9_-]+)/);
+  if (!m) return;
+  try { const b = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), u = Uint8Array.from(b, ch => ch.charCodeAt(0));
+        $('src').value = new TextDecoder('utf-8', { fatal: true }).decode(u); } catch (e) { say('✗ الرابط تالف', 'err'); }
+}
+window.addEventListener('hashchange', () => { fromHash(); refresh(); });
+say('… تحميل الخطوط');
+R.ready().then(() => { say(''); document.body.dataset.ready = '1'; fromHash(); refresh(); }, e => say('✗ الخطوط: ' + e.message, 'err'));
+</script>
+</body>
+</html>
