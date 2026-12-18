@@ -14,7 +14,7 @@
   main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; padding: 10px; }
   textarea { width: 100%; height: calc(100vh - 80px); box-sizing: border-box; font: 13px/1.7 ui-monospace, Menlo, monospace; direction: rtl; border: 1px solid #d5d9e0; border-radius: 6px; padding: 8px; resize: none; }
   #view { overflow: auto; height: calc(100vh - 80px); }
-  #view canvas { display: block; max-width: 100%; height: auto; border-radius: 6px; background: #000; }
+  #view canvas { display: block; max-width: 100%; height: auto; border-radius: 6px; background: #171c28; }
   #msg { font-size: 12px; color: #666; min-width: 120px; }
   #msg.err { color: #c62828; } #msg.ok { color: #2e7d32; }
   @media (max-width: 700px) { main { grid-template-columns: 1fr; } textarea, #view { height: auto; min-height: 200px; } }
@@ -38,7 +38,7 @@
 // Input also from the address: #s=<base64url of UTF-8 text>, so another program can open the page ready to copy.
 const W = 640, PAD = 24, PX = 20, GAP = 10, SCALE = 2, TEXT_FONT = '"UULA Sans", system-ui, sans-serif';
 // Colours of Zaher's videos: black board, white writing, yellow for what matters (answer).
-const BG = '#000000', FG = '#ffffff', HL = '#f7e97c', ERR = '#ff6b6b';
+const BG = '#171c28', FG = '#ffffff', HL = '#f7e97c', ERR = '#ff6b6b';
 const R = Raqeem.renderer();
 const $ = id => document.getElementById(id);
 const say = (t, cls = '') => { $('msg').textContent = t; $('msg').className = cls; };
